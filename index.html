@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#06111d">
+<title>JARVIS VISION — Mobile Test</title>
+<style>
+:root{--cyan:#35dfff;--blue:#168dff;--bg:#050b13;--panel:#0a1826;--muted:#82a8bb;--line:#16445a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -15%,#12334b 0,#07111d 42%,#03070d 100%);color:#dffaff;font:14px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+header{padding:18px 16px 12px;text-align:center}h1{margin:0;color:var(--cyan);letter-spacing:.22em;font-size:23px;text-shadow:0 0 18px #16bce877}header small{color:#80aabd;letter-spacing:.18em;font-size:10px}
+main{max-width:760px;margin:auto;padding:0 12px 28px}.panel{border:1px solid var(--line);background:linear-gradient(145deg,#0b1c2bdf,#07111ddd);border-radius:16px;padding:12px;box-shadow:0 10px 35px #0008;margin-bottom:12px}
+.video-wrap{position:relative;overflow:hidden;border-radius:12px;background:#02070c;aspect-ratio:4/3;border:1px solid #17445a}
+video,canvas{position:absolute;width:100%;height:100%;inset:0;object-fit:cover;transform:scaleX(-1)}
+canvas{pointer-events:none}.scan{position:absolute;inset:0;pointer-events:none;background:linear-gradient(transparent 49.7%,#36dfff18 50%,transparent 50.3%);background-size:100% 8px;opacity:.35}
+.cam-label{position:absolute;top:9px;left:9px;background:#04121dcc;border:1px solid #1a6176;padding:5px 8px;border-radius:7px;font-size:10px;color:var(--cyan);letter-spacing:.12em}
+#cursor{position:fixed;width:22px;height:22px;border:2px solid var(--cyan);border-radius:50%;box-shadow:0 0 14px #35dfff;pointer-events:none;z-index:20;display:none;transform:translate(-50%,-50%)}
+#cursor.pinched{background:#35dfff66;transform:translate(-50%,-50%) scale(.75)}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button{border:1px solid #24738d;background:#0b2638;color:#dffaff;padding:11px 14px;border-radius:10px;font-weight:650;cursor:pointer}
+button.primary{background:linear-gradient(120deg,#087eaa,#1456a5);border-color:#39dfff;color:white;flex:1}
+button:disabled{opacity:.45}
+.statusrow{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:10px}
+.dot{display:inline-block;width:7px;height:7px;background:#f0b44c;border-radius:50%;margin-right:6px} .dot.ok{background:#39e69a;box-shadow:0 0 9px #39e69a}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.stat{background:#071521;border:1px solid #12394d;border-radius:11px;padding:10px;min-height:64px}
+.stat span{display:block;color:#7ea8bb;font-size:10px;letter-spacing:.1em;text-transform:uppercase}.stat strong{display:block;margin-top:5px;color:var(--cyan);font-size:15px}
+.demo{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.demo button{flex:1;min-width:90px;min-height:46px}
+#zoomBox{height:76px;border:1px dashed #1c718d;border-radius:12px;display:grid;place-items:center;margin-top:10px;color:#9bdff0;overflow:hidden}
+#zoomInner{font-size:18px;transition:transform .08s linear}
+.help{color:#9ab7c5;font-size:12px;line-height:1.55}.help b{color:#dffaff}
+footer{text-align:center;color:#52798c;font-size:10px;padding:10px}
+</style>
+</head>
+<body>
+<header><h1>J.A.R.V.I.S.</h1><small>VISION SYSTEM // MOBILE PROTOTYPE</small></header>
+<main>
+<section class="panel">
+ <div class="video-wrap">
+  <video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas>
+  <div class="scan"></div><div class="cam-label">LIVE HAND TRACKING</div>
+ </div>
+ <div class="controls">
+  <button class="primary" id="start">INICIAR CÂMERA E VISION</button>
+  <button id="stop" disabled>PARAR</button>
+ </div>
+ <div class="statusrow"><span><i class="dot" id="dot"></i><span id="status">Aguardando inicialização</span></span><span id="fps">-- FPS</span></div>
+</section>
+<section class="panel">
+ <div class="grid">
+  <div class="stat"><span>Mãos detectadas</span><strong id="hands">0</strong></div>
+  <div class="stat"><span>Gesto reconhecido</span><strong id="gesture">Nenhum</strong></div>
+  <div class="stat"><span>Posição do cursor</span><strong id="position">—</strong></div>
+  <div class="stat"><span>Distância / zoom</span><strong id="zoomValue">100%</strong></div>
+ </div>
+ <div id="zoomBox"><div id="zoomInner">JARVIS VISION TEST AREA</div></div>
+ <div class="demo">
+  <button id="testClick">BOTÃO DE TESTE</button><button id="reset">REINICIAR ZOOM</button>
+ </div>
+ <p class="help"> <b>Gestos:</b> aponte com o indicador para mover o cursor. Junte polegar e indicador para clicar no botão de teste (solte e junte novamente para outro clique). Com duas mãos visíveis, aproxime ou afaste-as para alterar o zoom da área de teste. Mantenha a mão dentro do enquadramento.</p>
+</section>
+<footer>Modo leve: modelo Lite • uma mão • cursor interpolado • câmera 320×240</footer>
+</main>
+<div id="cursor"></div>
+<script type="module">
+import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const $=id=>document.getElementById(id);
+const video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), cursor=$('cursor');
+let stream=null, landmarker=null, running=false, lastTime=-1, lastProcess=0, pinchWas=false, zoomBase=null, zoom=1, clickLock=false, processFps=0, usingGPU=false;
+let targetX=0,targetY=0,shownX=0,shownY=0,cursorActive=false,cursorRaf=0,lastFpsTime=0,fpsFrames=0;
+const setStatus=(s,ok=false)=>{$('status').textContent=s;$('dot').className=ok?'dot ok':'dot'};
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
+function drawHand(pts){
+ const links=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+ ctx.lineWidth=2;ctx.strokeStyle='#35dfff';
+ for(const [a,b] of links){ctx.beginPath();ctx.moveTo(pts[a].x*canvas.width,pts[a].y*canvas.height);ctx.lineTo(pts[b].x*canvas.width,pts[b].y*canvas.height);ctx.stroke()}
+ for(const p of pts){ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,2.5,0,Math.PI*2);ctx.fillStyle='#e9fdff';ctx.fill()}
+}
+function animateCursor(){
+ if(!running)return;
+ if(cursorActive){
+  // Interpola entre as posições reconhecidas para evitar saltos visuais.
+  shownX += (targetX-shownX)*0.32;
+  shownY += (targetY-shownY)*0.32;
+  cursor.style.left=shownX+'px';cursor.style.top=shownY+'px';
+ }
+ cursorRaf=requestAnimationFrame(animateCursor);
+}
+function onResults(result){
+ const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return;
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ ctx.clearRect(0,0,w,h);
+ const hands=result.landmarks||[];$('hands').textContent=hands.length;
+ let mainGesture='Nenhum';
+ for(const pts of hands)drawHand(pts);
+ if(hands.length){
+  const p=hands[0], tip=p[8], thumb=p[4], pinched=dist(tip,thumb)<.055;
+  // Coordinates are mirrored to match the preview.
+  const x=(1-tip.x)*window.innerWidth,y=tip.y*window.innerHeight;
+  targetX=x;targetY=y;
+  if(!cursorActive){shownX=x;shownY=y;cursorActive=true;}
+  cursor.style.display='block';
+  $('position').textContent=Math.round(x)+', '+Math.round(y);
+  mainGesture=pinched?'Pinça / clique':'Indicador';
+  if(pinched&&!pinchWas&&!clickLock){
+    const el=document.elementFromPoint(x,y);
+    if(el&&el.closest('button'))el.closest('button').click();
+    else { $('testClick').animate([{filter:'brightness(1)'},{filter:'brightness(2)'},{filter:'brightness(1)'}],300); }
+    cursor.classList.add('pinched');clickLock=true;
+  }
+  if(!pinched){cursor.classList.remove('pinched');clickLock=false}
+  pinchWas=pinched;
+ }else{cursor.style.display='none';cursorActive=false;pinchWas=false;clickLock=false;$('position').textContent='—'}
+ if(hands.length===2){
+   const center1={x:(hands[0][0].x+hands[0][9].x)/2,y:(hands[0][0].y+hands[0][9].y)/2};
+   const center2={x:(hands[1][0].x+hands[1][9].x)/2,y:(hands[1][0].y+hands[1][9].y)/2};
+   const d=dist(center1,center2);
+   if(zoomBase===null)zoomBase=d;
+   zoom=Math.max(.65,Math.min(2.2,zoom+(d-zoomBase)*1.7));zoomBase=d;
+   mainGesture='Duas mãos / zoom';
+   $('zoomInner').style.transform=`scale(${zoom})`;$('zoomValue').textContent=Math.round(zoom*100)+'%';
+ }else zoomBase=null;
+ $('gesture').textContent=mainGesture;
+}
+function loop(){
+ if(!running)return;
+ const now=performance.now();
+ // Deixa a leitura mais leve e mede a taxa real de inferência.
+ if(video.readyState>=2 && video.currentTime!==lastTime && landmarker && now-lastProcess>=40){
+  lastTime=video.currentTime;lastProcess=now;
+  try{
+   onResults(landmarker.detectForVideo(video,now));
+   fpsFrames++;
+   if(now-lastFpsTime>=1000){$('fps').textContent=fpsFrames+' FPS';fpsFrames=0;lastFpsTime=now;}
+  }catch(e){console.warn(e)}
+ }
+ setTimeout(loop,20);
+}
+$('start').onclick=async()=>{
+ try{
+  $('start').disabled=true;setStatus('Solicitando acesso à câmera…');
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:320},height:{ideal:240},frameRate:{ideal:15,max:15}}});
+  video.srcObject=stream;await video.play();
+  setStatus('Carregando reconhecimento de mãos…');
+  const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  const model='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker_lite/float16/1/hand_landmarker_lite.task';
+  const options={baseOptions:{modelAssetPath:model,delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.45};
+  try{
+   landmarker=await HandLandmarker.createFromOptions(vision,options);
+   usingGPU=true;
+  }catch(gpuError){
+   console.warn('GPU indisponível; tentando CPU',gpuError);
+   landmarker=await HandLandmarker.createFromOptions(vision,{...options,baseOptions:{modelAssetPath:model,delegate:'CPU'},numHands:1});
+   usingGPU=false;
+  }
+  running=true;lastFpsTime=performance.now();fpsFrames=0;cursorRaf=requestAnimationFrame(animateCursor);$('stop').disabled=false;
+  setStatus(usingGPU?'VISION ATIVO • GPU':'VISION ATIVO • CPU / 1 MÃO',true);loop();
+ }catch(e){console.error(e);setStatus('Erro: '+(e.message||e));$('start').disabled=false;if(stream)stream.getTracks().forEach(t=>t.stop())}
+};
+$('stop').onclick=()=>{running=false;cancelAnimationFrame(cursorRaf);cursorActive=false;if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;cursor.style.display='none';$('stop').disabled=true;$('start').disabled=false;setStatus('Câmera desligada')};
+$('testClick').onclick=()=>{ $('testClick').textContent='CLIQUE DETECTADO ✓';$('testClick').style.borderColor='#39e69a';setTimeout(()=>{$('testClick').textContent='BOTÃO DE TESTE';$('testClick').style.borderColor=''},1100)};
+$('reset').onclick=()=>{zoom=1;zoomBase=null;$('zoomInner').style.transform='scale(1)';$('zoomValue').textContent='100%'};
+if(!navigator.mediaDevices?.getUserMedia){setStatus('Navegador sem suporte à câmera');$('start').disabled=true}
+</script>
+</body></html>
