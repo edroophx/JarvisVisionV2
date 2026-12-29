@@ -59,18 +59,18 @@ footer{text-align:center;color:#52798c;font-size:10px;padding:10px}
  <div class="demo">
   <button id="testClick">BOTÃO DE TESTE</button><button id="reset">REINICIAR ZOOM</button>
  </div>
- <p class="help"> <b>Gestos:</b> use as duas mãos para controlar o zoom: afaste-as para ampliar e aproxime-as para reduzir. O centro da ampliação acompanha a região entre as mãos. O indicador da primeira mão controla o cursor pela área visível do navegador; junte polegar e indicador para clicar. O cursor continua sendo atualizado suavemente entre as leituras da câmera.</p>
+ <p class="help"> <b>Gestos:</b> com uma mão: abra a palma e aproxime/afaste o polegar do mindinho para controlar o zoom; o zoom acompanha a posição do indicador. Faça o sinal de V (indicador e médio levantados) e mova a mão para cima ou para baixo para rolar a tela. Junte polegar e indicador para clicar; apenas o indicador move o cursor.</p>
 </section>
-<footer>Modo: duas mãos para zoom localizado • uma mão para cursor/clique • cursor suavizado • câmera 320×240</footer>
+<footer>Modo: uma mão • zoom pela abertura da palma • V para rolar • cursor suavizado • câmera 320×240</footer>
 </main>
-<footer>Zoom localizado: o ponto entre as duas mãos define o centro da ampliação.</footer>
+<footer>Zoom localizado: o indicador define o ponto da ampliação.</footer>
 </div>
 <div id="cursor"></div>
 <script type="module">
 import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const $=id=>document.getElementById(id);
 const video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), cursor=$('cursor');
-let stream=null, landmarker=null, running=false, lastTime=-1, lastProcess=0, pinchWas=false, zoomStartDistance=null, zoomStartScale=1, zoom=1, clickLock=false, processFps=0, usingGPU=false, handCountWas=0;
+let stream=null, landmarker=null, running=false, lastTime=-1, lastProcess=0, pinchWas=false, zoomStartDistance=null, zoomStartScale=1, zoom=1, clickLock=false, lastScrollY=null, zoomGestureActive=false, scrollGestureActive=false, processFps=0, usingGPU=false, handCountWas=0;
 let targetX=0,targetY=0,shownX=0,shownY=0,cursorActive=false,cursorRaf=0,lastFpsTime=0,fpsFrames=0;
 const setStatus=(s,ok=false)=>{$('status').textContent=s;$('dot').className=ok?'dot ok':'dot'};
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
@@ -98,38 +98,69 @@ function onResults(result){
  let mainGesture='Nenhum';
  for(const pts of hands)drawHand(pts);
  if(hands.length){
-  const p=hands[0], tip=p[8], thumb=p[4], pinched=dist(tip,thumb)<.055;
-  // O indicador controla o cursor em toda a área visível do navegador.
+  const p=hands[0], tip=p[8], thumb=p[4], middle=p[12], ring=p[16], pinky=p[20];
+  const pinch=dist(tip,thumb)<.055;
   const x=(1-tip.x)*window.innerWidth,y=tip.y*window.innerHeight;
   targetX=x;targetY=y;
   if(!cursorActive){shownX=x;shownY=y;cursorActive=true;}
   cursor.style.display='block';
   $('position').textContent=Math.round(x)+', '+Math.round(y);
-  if(hands.length>=2){
-    const a=hands[0],b=hands[1];
-    const ca={x:(a[0].x+a[9].x)/2,y:(a[0].y+a[9].y)/2};
-    const cb={x:(b[0].x+b[9].x)/2,y:(b[0].y+b[9].y)/2};
-    const d=dist(ca,cb);
-    if(zoomStartDistance===null){zoomStartDistance=Math.max(.05,d);zoomStartScale=zoom;}
-    zoom=Math.max(1,Math.min(2.5,zoomStartScale*(d/zoomStartDistance)));
-    const focusX=(1-(ca.x+cb.x)/2)*100,focusY=((ca.y+cb.y)/2)*100;
+
+  // Zoom: mão aberta; a distância entre polegar e mindinho controla a ampliação.
+  const openPalm=dist(p[8],p[0])>.25 && dist(p[12],p[0])>.25 &&
+                 dist(p[16],p[0])>.22 && dist(p[20],p[0])>.20;
+  const spread=dist(thumb,pinky);
+  if(openPalm && !pinch){
+    if(!zoomGestureActive){
+      zoomStartDistance=Math.max(.12,spread);
+      zoomStartScale=zoom;
+      zoomGestureActive=true;
+    }
+    const ratio=spread/zoomStartDistance;
+    zoom=Math.max(1,Math.min(2.5,zoomStartScale*Math.pow(ratio,1.35)));
+    const focusX=Math.max(0,Math.min(100,(1-tip.x)*100));
+    const focusY=Math.max(0,Math.min(100,tip.y*100));
     $('appContent').style.transformOrigin=`${focusX}% ${focusY}%`;
     $('appContent').style.transform=`scale(${zoom})`;
     $('zoomValue').textContent=Math.round(zoom*100)+'%';
-    mainGesture='Duas mãos • zoom no ponto entre elas';
-    pinchWas=false;clickLock=false;cursor.classList.remove('pinched');
+    mainGesture='Mão aberta • controlar zoom';
+    cursor.classList.remove('pinched');
+    pinchWas=false;clickLock=false;
+    lastScrollY=null;scrollGestureActive=false;
   }else{
-    zoomStartDistance=null;zoomStartScale=zoom;
-    if(pinched&&!pinchWas&&!clickLock){
-      const el=document.elementFromPoint(x,y);
-      if(el&&el.closest('button'))el.closest('button').click();
-      cursor.classList.add('pinched');clickLock=true;
+    zoomGestureActive=false;zoomStartDistance=null;
+    // V: indicador + médio estendidos. Mover a mão para cima/baixo rola a página.
+    const indexUp=dist(tip,p[0])>.25;
+    const middleUp=dist(middle,p[0])>.23;
+    const ringDown=dist(ring,p[0])<.22;
+    const pinkyDown=dist(pinky,p[0])<.22;
+    const vGesture=indexUp&&middleUp&&!ringDown&&!pinkyDown&&!pinch;
+    if(vGesture){
+      const palmY=(p[0].y+p[9].y)/2;
+      if(lastScrollY!==null){
+        const delta=palmY-lastScrollY;
+        if(Math.abs(delta)>.008)window.scrollBy(0,delta*window.innerHeight*2.2);
+      }
+      lastScrollY=palmY;scrollGestureActive=true;
+      mainGesture='Dois dedos • mover mão para rolar';
+      pinchWas=false;clickLock=false;cursor.classList.remove('pinched');
+    }else{
+      lastScrollY=null;scrollGestureActive=false;
+      if(pinch&&!pinchWas&&!clickLock){
+        const el=document.elementFromPoint(x,y);
+        if(el&&el.closest('button'))el.closest('button').click();
+        cursor.classList.add('pinched');clickLock=true;
+      }
+      if(!pinch){cursor.classList.remove('pinched');clickLock=false;}
+      pinchWas=pinch;
+      mainGesture=pinch?'Pinça • clique':'Indicador • mover cursor';
     }
-    if(!pinched){cursor.classList.remove('pinched');clickLock=false;}
-    pinchWas=pinched;
-    mainGesture=pinched?'Pinça • clique':'Indicador • mover cursor';
   }
- }else{cursor.style.display='none';cursorActive=false;pinchWas=false;clickLock=false;zoomStartDistance=null;$('position').textContent='—'}
+ }else{
+  cursor.style.display='none';cursorActive=false;pinchWas=false;clickLock=false;
+  zoomStartDistance=null;zoomGestureActive=false;lastScrollY=null;
+  $('position').textContent='—';
+ }
  $('gesture').textContent=mainGesture;
 }
 function loop(){
@@ -154,13 +185,13 @@ $('start').onclick=async()=>{
   setStatus('Carregando reconhecimento de mãos…');
   const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
   const model='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-  const options={baseOptions:{modelAssetPath:model,delegate:'GPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.45};
+  const options={baseOptions:{modelAssetPath:model,delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.45};
   try{
    landmarker=await HandLandmarker.createFromOptions(vision,options);
    usingGPU=true;
   }catch(gpuError){
    console.warn('GPU indisponível; tentando CPU',gpuError);
-   landmarker=await HandLandmarker.createFromOptions(vision,{...options,baseOptions:{modelAssetPath:model,delegate:'CPU'},numHands:2});
+   landmarker=await HandLandmarker.createFromOptions(vision,{...options,baseOptions:{modelAssetPath:model,delegate:'CPU'},numHands:1});
    usingGPU=false;
   }
   running=true;lastFpsTime=performance.now();fpsFrames=0;cursorRaf=requestAnimationFrame(animateCursor);$('stop').disabled=false;
