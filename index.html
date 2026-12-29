@@ -59,18 +59,18 @@ footer{text-align:center;color:#52798c;font-size:10px;padding:10px}
  <div class="demo">
   <button id="testClick">BOTÃO DE TESTE</button><button id="reset">REINICIAR ZOOM</button>
  </div>
- <p class="help"> <b>Gestos:</b> use uma mão. Aponte com o indicador para mover o cursor. Afaste o polegar do indicador para aumentar o zoom e aproxime-os para diminuir. Junte polegar e indicador para clicar no botão de teste (solte e junte novamente para outro clique). O zoom afeta toda a interface do Jarvis. Mantenha a mão dentro do enquadramento.</p>
+ <p class="help"> <b>Gestos:</b> use uma mão. Aponte com o indicador para mover o cursor. Afaste o polegar do indicador para aumentar o zoom e aproxime-os para diminuir. Junte polegar e indicador para clicar no botão de teste (solte e junte novamente para outro clique). Use as duas mãos: afaste para ampliar e aproxime para reduzir. O zoom foca a região entre as mãos. Com uma mão, aponte o indicador para mover o cursor e junte polegar e indicador para clicar. O cursor percorre a área visível do navegador.</p>
 </section>
-<footer>Modo leve: uma mão • zoom global por abertura dos dedos • cursor interpolado • câmera 320×240</footer>
+<footer>Modo: duas mãos para zoom localizado • uma mão para cursor/clique • cursor suavizado • câmera 320×240</footer>
 </main>
-<footer>Zoom global: toda a interface acompanha o gesto da mão.</footer>
+<footer>Zoom localizado: o ponto entre as duas mãos define o centro da ampliação.</footer>
 </div>
 <div id="cursor"></div>
 <script type="module">
 import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const $=id=>document.getElementById(id);
 const video=$('video'), canvas=$('overlay'), ctx=canvas.getContext('2d'), cursor=$('cursor');
-let stream=null, landmarker=null, running=false, lastTime=-1, lastProcess=0, pinchWas=false, zoomReference=null, zoom=1, clickLock=false, processFps=0, usingGPU=false, handWasVisible=false;
+let stream=null, landmarker=null, running=false, lastTime=-1, lastProcess=0, pinchWas=false, zoomStartDistance=null, zoomStartScale=1, zoom=1, clickLock=false, processFps=0, usingGPU=false, handCountWas=0;
 let targetX=0,targetY=0,shownX=0,shownY=0,cursorActive=false,cursorRaf=0,lastFpsTime=0,fpsFrames=0;
 const setStatus=(s,ok=false)=>{$('status').textContent=s;$('dot').className=ok?'dot ok':'dot'};
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
@@ -84,8 +84,8 @@ function animateCursor(){
  if(!running)return;
  if(cursorActive){
   // Interpola entre as posições reconhecidas para evitar saltos visuais.
-  shownX += (targetX-shownX)*0.32;
-  shownY += (targetY-shownY)*0.32;
+  shownX += (targetX-shownX)*0.48;
+  shownY += (targetY-shownY)*0.48;
   cursor.style.left=shownX+'px';cursor.style.top=shownY+'px';
  }
  cursorRaf=requestAnimationFrame(animateCursor);
@@ -99,36 +99,37 @@ function onResults(result){
  for(const pts of hands)drawHand(pts);
  if(hands.length){
   const p=hands[0], tip=p[8], thumb=p[4], pinched=dist(tip,thumb)<.055;
-  const fingerGap=dist(tip,thumb);
-  // Zoom com uma mão: a distância entre polegar e indicador controla a escala.
-  // A pinça fechada continua reservada para o clique.
-  if(!handWasVisible){zoomReference=Math.max(.075,fingerGap);handWasVisible=true;}
-  if(!pinched && zoomReference!==null){
-    const ratio=fingerGap/zoomReference;
-    zoom=Math.max(.70,Math.min(1.65,1+(ratio-1)*0.85));
-    $('appContent').style.transform=`scale(${zoom})`;
-    $('zoomValue').textContent=Math.round(zoom*100)+'%';
-    mainGesture='Zoom da tela • abrir/fechar dedos';
-  } else if(pinched) {
-    mainGesture='Pinça • clique';
-  } else {
-    mainGesture='Indicador';
-  }
-  // Coordinates are mirrored to match the preview.
+  // O indicador controla o cursor em toda a área visível do navegador.
   const x=(1-tip.x)*window.innerWidth,y=tip.y*window.innerHeight;
   targetX=x;targetY=y;
   if(!cursorActive){shownX=x;shownY=y;cursorActive=true;}
   cursor.style.display='block';
   $('position').textContent=Math.round(x)+', '+Math.round(y);
-  if(pinched&&!pinchWas&&!clickLock){
-    const el=document.elementFromPoint(x,y);
-    if(el&&el.closest('button'))el.closest('button').click();
-    else { $('testClick').animate([{filter:'brightness(1)'},{filter:'brightness(2)'},{filter:'brightness(1)'}],300); }
-    cursor.classList.add('pinched');clickLock=true;
+  if(hands.length>=2){
+    const a=hands[0],b=hands[1];
+    const ca={x:(a[0].x+a[9].x)/2,y:(a[0].y+a[9].y)/2};
+    const cb={x:(b[0].x+b[9].x)/2,y:(b[0].y+b[9].y)/2};
+    const d=dist(ca,cb);
+    if(zoomStartDistance===null){zoomStartDistance=Math.max(.05,d);zoomStartScale=zoom;}
+    zoom=Math.max(1,Math.min(2.5,zoomStartScale*(d/zoomStartDistance)));
+    const focusX=(1-(ca.x+cb.x)/2)*100,focusY=((ca.y+cb.y)/2)*100;
+    $('appContent').style.transformOrigin=`${focusX}% ${focusY}%`;
+    $('appContent').style.transform=`scale(${zoom})`;
+    $('zoomValue').textContent=Math.round(zoom*100)+'%';
+    mainGesture='Duas mãos • zoom no ponto entre elas';
+    pinchWas=false;clickLock=false;cursor.classList.remove('pinched');
+  }else{
+    zoomStartDistance=null;zoomStartScale=zoom;
+    if(pinched&&!pinchWas&&!clickLock){
+      const el=document.elementFromPoint(x,y);
+      if(el&&el.closest('button'))el.closest('button').click();
+      cursor.classList.add('pinched');clickLock=true;
+    }
+    if(!pinched){cursor.classList.remove('pinched');clickLock=false;}
+    pinchWas=pinched;
+    mainGesture=pinched?'Pinça • clique':'Indicador • mover cursor';
   }
-  if(!pinched){cursor.classList.remove('pinched');clickLock=false}
-  pinchWas=pinched;
- }else{cursor.style.display='none';cursorActive=false;pinchWas=false;clickLock=false;handWasVisible=false;zoomReference=null;$('position').textContent='—'}
+ }else{cursor.style.display='none';cursorActive=false;pinchWas=false;clickLock=false;zoomStartDistance=null;$('position').textContent='—'}
  $('gesture').textContent=mainGesture;
 }
 function loop(){
@@ -153,13 +154,13 @@ $('start').onclick=async()=>{
   setStatus('Carregando reconhecimento de mãos…');
   const vision=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
   const model='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-  const options={baseOptions:{modelAssetPath:model,delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.45};
+  const options={baseOptions:{modelAssetPath:model,delegate:'GPU'},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.45};
   try{
    landmarker=await HandLandmarker.createFromOptions(vision,options);
    usingGPU=true;
   }catch(gpuError){
    console.warn('GPU indisponível; tentando CPU',gpuError);
-   landmarker=await HandLandmarker.createFromOptions(vision,{...options,baseOptions:{modelAssetPath:model,delegate:'CPU'},numHands:1});
+   landmarker=await HandLandmarker.createFromOptions(vision,{...options,baseOptions:{modelAssetPath:model,delegate:'CPU'},numHands:2});
    usingGPU=false;
   }
   running=true;lastFpsTime=performance.now();fpsFrames=0;cursorRaf=requestAnimationFrame(animateCursor);$('stop').disabled=false;
@@ -168,7 +169,7 @@ $('start').onclick=async()=>{
 };
 $('stop').onclick=()=>{running=false;cancelAnimationFrame(cursorRaf);cursorActive=false;if(stream)stream.getTracks().forEach(t=>t.stop());video.srcObject=null;cursor.style.display='none';$('stop').disabled=true;$('start').disabled=false;setStatus('Câmera desligada')};
 $('testClick').onclick=()=>{ $('testClick').textContent='CLIQUE DETECTADO ✓';$('testClick').style.borderColor='#39e69a';setTimeout(()=>{$('testClick').textContent='BOTÃO DE TESTE';$('testClick').style.borderColor=''},1100)};
-$('reset').onclick=()=>{zoom=1;$('appContent').style.transform='scale(1)';$('zoomValue').textContent='100%'};
+$('reset').onclick=()=>{zoom=1;zoomStartDistance=null;zoomStartScale=1;$('appContent').style.transform='scale(1)';$('appContent').style.transformOrigin='50% 50%';$('zoomValue').textContent='100%'};
 if(!navigator.mediaDevices?.getUserMedia){setStatus('Navegador sem suporte à câmera');$('start').disabled=true}
 </script>
 </body></html>
